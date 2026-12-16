@@ -57,7 +57,8 @@ use Jabe\Impl\Cmd\{
     SuspendBatchCmd,
     TelemetryConfigureCmd,
     UnregisterDeploymentCmd,
-    UnregisterProcessApplicationCmd
+    UnregisterProcessApplicationCmd,
+    ValidateSchemaCmd
 };
 use Jabe\Impl\Context\Context;
 use Jabe\Impl\Db\Sql\{
@@ -95,6 +96,7 @@ use Jabe\Runtime\{
     JobQueryInterface,
     ProcessInstanceQueryInterface
 };
+use Jabe\Schema\SchemaValidationResult;
 use Jabe\Telemetry\TelemetryDataInterface;
 
 class ManagementServiceImpl extends ServiceImpl implements ManagementServiceInterface
@@ -134,6 +136,11 @@ class ManagementServiceImpl extends ServiceImpl implements ManagementServiceInte
     public function getTableMetaData(?string $tableName): TableMetaData
     {
         return $this->commandExecutor->execute(new GetTableMetaDataCmd($tableName));
+    }
+
+    public function validateSchema(): SchemaValidationResult
+    {
+        return $this->commandExecutor->execute(new ValidateSchemaCmd());
     }
 
     public function executeJob(?string $jobId): void
