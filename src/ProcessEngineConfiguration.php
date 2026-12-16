@@ -645,6 +645,21 @@ abstract class ProcessEngineConfiguration
         return $this;
     }
 
+    public function getDbUrl(): ?string
+    {
+        return $this->dbUrl !== null ? (string) $this->dbUrl : null;
+    }
+
+    public function getDbName(): ?string
+    {
+        return $this->dbName !== null ? (string) $this->dbName : null;
+    }
+
+    public function getDbPort(): ?string
+    {
+        return $this->dbPort !== null ? (string) $this->dbPort : null;
+    }
+
     public function isTransactionsExternallyManaged(): bool
     {
         return $this->transactionsExternallyManaged;

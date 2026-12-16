@@ -41,6 +41,7 @@ use Jabe\Runtime\{
     JobQueryInterface,
     ProcessInstanceQueryInterface
 };
+use Jabe\Schema\SchemaValidationResult;
 
 interface ManagementServiceInterface
 {
@@ -114,6 +115,12 @@ interface ManagementServiceInterface
     *          If the user is not a member of the group Groups#ADMIN.
     */
     public function getTableMetaData(?string $tableName): TableMetaData;
+
+    /**
+     * Performs a lightweight read-only check that the minimum required Jabe tables exist
+     * in the configured database schema/table prefix.
+     */
+    public function validateSchema(): SchemaValidationResult;
 
     /**
     * Creates a TablePageQuery that can be used to fetch TablePage
