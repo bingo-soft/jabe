@@ -30,6 +30,7 @@ class SequentialJobAcquisitionRunnable extends AcquireJobsRunnable
         $acquisitionStrategy = $this->initializeAcquisitionStrategy();
 
         while (!$this->isInterrupted) {
+            $this->jobExecutor->recordAcquisitionHeartbeat();
             $this->acquisitionContext->reset();
             $this->acquisitionContext->setAcquisitionTime(time() * 1000);
 
@@ -56,6 +57,7 @@ class SequentialJobAcquisitionRunnable extends AcquireJobsRunnable
             //The loop will restart after suspend with the isJobAdded flag and
             //reconfigure with this flag
             $this->clearJobAddedNotification();
+            $this->jobExecutor->recordAcquisitionHeartbeat();
 
             $waitTime = $acquisitionStrategy->getWaitTime();
             // wait the requested wait time minus the time that acquisition itself took

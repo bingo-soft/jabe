@@ -56,14 +56,31 @@ abstract class JobExecutor
 
     protected $state = [];
 
+    public const ACQUISITION_MAX_AGE_ENV = 'JOB_EXECUTOR_ACQUISITION_MAX_AGE';
+
+    /**
+     * @var AcquisitionLiveness
+     */
+    protected $acquisitionLiveness;
+
     public function __construct(...$args)
     {
         $className = ClassNameUtil::getClassNameWithoutPackage(get_class($this));
         $this->name = "JobExecutor[$className]";
         $this->lockOwner = Uuid::uuid1();
+        $this->acquisitionLiveness = new AcquisitionLiveness($this->resolveAcquisitionMaxAgeInMillis());
         if (!empty($args)) {
             $this->state = $args;
         }
+    }
+
+    protected function resolveAcquisitionMaxAgeInMillis(): int
+    {
+        $configured = getenv(self::ACQUISITION_MAX_AGE_ENV);
+        if ($configured !== false && is_numeric($configured) && (int) $configured > 0) {
+            return (int) $configured * 1000;
+        }
+        return AcquisitionLiveness::DEFAULT_MAX_AGE_IN_MILLIS;
     }
 
     public function getState(): array
@@ -91,6 +108,7 @@ abstract class JobExecutor
         $this->acquireJobsRunnable->stop();
         $this->stopExecutingJobs();
         $this->ensureCleanup();
+        $this->acquisitionLiveness->markStopped();
         $this->state[0]->set(0);
     }
 
@@ -362,6 +380,59 @@ abstract class JobExecutor
         return $this->state[0]->get();
     }
 
+    public function isAcquisitionAlive(): bool
+    {
+        if (!$this->isActive() || !$this->acquisitionLiveness->isAlive()) {
+            return false;
+        }
+        $pid = $this->acquisitionLiveness->getPid();
+        if ($pid !== null && !$this->isProcessAlive($pid)) {
+            return false;
+        }
+        return true;
+    }
+
+    protected function isProcessAlive(int $pid): bool
+    {
+        if (!function_exists('posix_kill')) {
+            return true;
+        }
+        return @posix_kill($pid, 0);
+    }
+
+    public function getAcquisitionPid(): ?int
+    {
+        return $this->acquisitionLiveness->getPid();
+    }
+
+    /**
+     * @return int|null Unix timestamp in milliseconds of the last acquisition heartbeat.
+     */
+    public function getLastAcquisitionAt(): ?int
+    {
+        return $this->acquisitionLiveness->getLastHeartbeatAt();
+    }
+
+    public function getAcquisitionAgeInMillis(?int $now = null): ?int
+    {
+        return $this->acquisitionLiveness->getAgeInMillis($now);
+    }
+
+    public function getAcquisitionMaxAgeInMillis(): int
+    {
+        return $this->acquisitionLiveness->getMaxAgeInMillis();
+    }
+
+    public function setAcquisitionMaxAgeInMillis(int $maxAgeInMillis): void
+    {
+        $this->acquisitionLiveness->setMaxAgeInMillis($maxAgeInMillis);
+    }
+
+    public function recordAcquisitionHeartbeat(): void
+    {
+        $this->acquisitionLiveness->recordHeartbeat();
+    }
+
     public function getRejectedJobsHandler(): ?RejectedJobsHandlerInterface
     {
         return $this->rejectedJobsHandler;
@@ -376,10 +447,21 @@ abstract class JobExecutor
     {
         if ($this->jobAcquisitionThread === null) {
             $jobs = $this->acquireJobsRunnable;
+            $this->acquisitionLiveness->reset();
             $this->jobAcquisitionThread = new InterruptibleProcess(function ($process) use ($jobs, $args) {
-                $jobs->run($process, ...$args);
+                $this->acquisitionLiveness->markRunning();
+                try {
+                    $jobs->run($process, ...$args);
+                } finally {
+                    $this->acquisitionLiveness->markStopped();
+                }
             });
-            $this->jobAcquisitionThread->start();
+            $pid = $this->jobAcquisitionThread->start();
+            if (is_int($pid) && $pid > 0) {
+                $this->acquisitionLiveness->markProcessSpawned($pid);
+            } elseif (($runningPid = $this->jobAcquisitionThread->getPid()) !== null) {
+                $this->acquisitionLiveness->markProcessSpawned((int) $runningPid);
+            }
         }
     }
 
@@ -387,6 +469,7 @@ abstract class JobExecutor
     {
         while (InterruptibleProcess::wait(0)) {
         }
+        $this->acquisitionLiveness->markStopped();
         $this->jobAcquisitionThread = null;
     }
 
