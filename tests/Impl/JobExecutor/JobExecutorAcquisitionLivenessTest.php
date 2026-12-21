@@ -116,6 +116,37 @@ class JobExecutorAcquisitionLivenessTest extends TestCase
 
         $this->assertFalse($executor->isAcquisitionAlive());
     }
+
+    public function testExposesExtendedAcquisitionDiagnostics(): void
+    {
+        $executor = new TestableAcquisitionJobExecutor();
+        $executor->liveness()->markRunning(4321, 1000000);
+
+        $executor->recordAcquisitionCycleStarted(1000100);
+        $executor->recordAcquisitionPhase(AcquisitionLiveness::PHASE_ACQUIRE);
+        $executor->recordAcquisitionPhase(AcquisitionLiveness::PHASE_EXECUTE);
+        $executor->recordAcquisitionCycleFinished(1000200);
+        $executor->recordAcquisitionError(1000300);
+
+        $this->assertSame(AcquisitionLiveness::STATE_RUNNING, $executor->getAcquisitionState());
+        $this->assertSame('running', $executor->getAcquisitionStateName());
+        $this->assertSame(AcquisitionLiveness::PHASE_EXECUTE, $executor->getAcquisitionPhase());
+        $this->assertSame('execute', $executor->getAcquisitionPhaseName());
+        $this->assertSame(1000100, $executor->getAcquisitionLastCycleStartedAt());
+        $this->assertSame(1000200, $executor->getAcquisitionLastCycleFinishedAt());
+        $this->assertSame(1000300, $executor->getAcquisitionLastErrorAt());
+        $this->assertTrue($executor->isAcquisitionProcessAlive());
+    }
+
+    public function testAcquisitionProcessAliveWrapperReportsDeadProcess(): void
+    {
+        $executor = new TestableAcquisitionJobExecutor();
+        $executor->liveness()->markRunning(4321, 1000000);
+        $this->assertTrue($executor->isAcquisitionProcessAlive());
+
+        $executor->processAlive = false;
+        $this->assertFalse($executor->isAcquisitionProcessAlive());
+    }
 }
 
 class TestableAcquisitionJobExecutor extends JobExecutor

@@ -62,6 +62,7 @@ abstract class JobExecutor
      * @var AcquisitionLiveness
      */
     protected $acquisitionLiveness;
+    protected ?int $lastAcquisitionDiagnosticLogAt = null;
 
     public function __construct(...$args)
     {
@@ -405,12 +406,53 @@ abstract class JobExecutor
         return $this->acquisitionLiveness->getPid();
     }
 
+    public function getAcquisitionState(): int
+    {
+        return $this->acquisitionLiveness->getState();
+    }
+
+    public function getAcquisitionStateName(): string
+    {
+        return $this->acquisitionLiveness->getStateName();
+    }
+
+    public function getAcquisitionPhase(): int
+    {
+        return $this->acquisitionLiveness->getPhase();
+    }
+
+    public function getAcquisitionPhaseName(): string
+    {
+        return $this->acquisitionLiveness->getPhaseName();
+    }
+
+    public function isAcquisitionProcessAlive(): bool
+    {
+        $pid = $this->acquisitionLiveness->getPid();
+        return $pid !== null && $this->isProcessAlive($pid);
+    }
+
     /**
      * @return int|null Unix timestamp in milliseconds of the last acquisition heartbeat.
      */
     public function getLastAcquisitionAt(): ?int
     {
         return $this->acquisitionLiveness->getLastHeartbeatAt();
+    }
+
+    public function getAcquisitionLastCycleStartedAt(): ?int
+    {
+        return $this->acquisitionLiveness->getLastCycleStartedAt();
+    }
+
+    public function getAcquisitionLastCycleFinishedAt(): ?int
+    {
+        return $this->acquisitionLiveness->getLastCycleFinishedAt();
+    }
+
+    public function getAcquisitionLastErrorAt(): ?int
+    {
+        return $this->acquisitionLiveness->getLastErrorAt();
     }
 
     public function getAcquisitionAgeInMillis(?int $now = null): ?int
@@ -433,6 +475,87 @@ abstract class JobExecutor
         $this->acquisitionLiveness->recordHeartbeat();
     }
 
+    public function recordAcquisitionPhase(int $phase): void
+    {
+        $this->acquisitionLiveness->recordPhase($phase);
+    }
+
+    public function recordAcquisitionCycleStarted(?int $now = null): void
+    {
+        $this->acquisitionLiveness->recordCycleStarted($now);
+    }
+
+    public function recordAcquisitionCycleFinished(?int $now = null): void
+    {
+        $this->acquisitionLiveness->recordCycleFinished($now);
+    }
+
+    public function recordAcquisitionError(?int $now = null): void
+    {
+        $this->acquisitionLiveness->recordError($now);
+    }
+
+    public function reportAcquisitionFailure(\Throwable $throwable): void
+    {
+        $this->acquisitionLiveness->recordError();
+        $this->logAcquisitionDiagnostic('acquisition_failed', [
+            'pid' => getmypid(),
+            'state' => $this->acquisitionLiveness->getStateName(),
+            'phase' => $this->acquisitionLiveness->getPhaseName(),
+            'error_class' => get_class($throwable),
+            'message' => $throwable->getMessage(),
+        ], true);
+    }
+
+    protected function logAcquisitionDiagnostic(string $event, array $fields = [], bool $rateLimit = false): void
+    {
+        try {
+            if (!defined('STDERR')) {
+                return;
+            }
+            $now = AcquisitionLiveness::nowInMillis();
+            if ($rateLimit && $this->lastAcquisitionDiagnosticLogAt !== null
+                && ($now - $this->lastAcquisitionDiagnosticLogAt) < 60000
+            ) {
+                return;
+            }
+            if ($rateLimit) {
+                $this->lastAcquisitionDiagnosticLogAt = $now;
+            }
+            $parts = ['jabe.job_executor', 'event=' . self::formatAcquisitionDiagnosticValue($event)];
+            foreach ($fields as $key => $value) {
+                if ($value === null || $value === '') {
+                    continue;
+                }
+                $parts[] = $key . '=' . self::formatAcquisitionDiagnosticValue($value);
+            }
+            fwrite(STDERR, implode(' ', $parts) . PHP_EOL);
+        } catch (\Throwable $ignored) {
+        }
+    }
+
+    private static function formatAcquisitionDiagnosticValue($value): string
+    {
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+        if (!is_scalar($value)) {
+            return get_debug_type($value);
+        }
+        $text = (string) $value;
+        $text = preg_replace(
+            '/((?:password|passwd|token|secret|credential|authorization|cookie|api[_-]?key|variables|payload)\s*[=:]\s*)\S+/i',
+            '$1[redacted]',
+            $text
+        ) ?? $text;
+        $text = str_replace(["\r", "\n", "\t"], ['\\r', '\\n', '\\t'], $text);
+        $text = function_exists('mb_substr') ? mb_substr($text, 0, 512, 'UTF-8') : substr($text, 0, 512);
+        if (preg_match('/^[A-Za-z0-9_.:\/-]+$/', $text)) {
+            return $text;
+        }
+        return '"' . addcslashes($text, "\\\"") . '"';
+    }
+
     public function getRejectedJobsHandler(): ?RejectedJobsHandlerInterface
     {
         return $this->rejectedJobsHandler;
@@ -450,10 +573,24 @@ abstract class JobExecutor
             $this->acquisitionLiveness->reset();
             $this->jobAcquisitionThread = new InterruptibleProcess(function ($process) use ($jobs, $args) {
                 $this->acquisitionLiveness->markRunning();
+                $this->logAcquisitionDiagnostic('acquisition_started', [
+                    'pid' => getmypid(),
+                    'max_age_ms' => $this->acquisitionLiveness->getMaxAgeInMillis(),
+                ]);
+                $failed = false;
                 try {
                     $jobs->run($process, ...$args);
+                } catch (\Throwable $throwable) {
+                    $failed = true;
+                    $this->reportAcquisitionFailure($throwable);
                 } finally {
+                    $lastPhase = $this->acquisitionLiveness->getPhaseName();
                     $this->acquisitionLiveness->markStopped();
+                    $this->logAcquisitionDiagnostic('acquisition_stopped', [
+                        'pid' => getmypid(),
+                        'reason' => $failed ? 'failed' : 'stopped',
+                        'phase' => $lastPhase,
+                    ]);
                 }
             });
             $pid = $this->jobAcquisitionThread->start();

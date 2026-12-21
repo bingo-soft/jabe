@@ -106,4 +106,79 @@ class AcquisitionLivenessTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         new AcquisitionLiveness(-1);
     }
+
+    public function testPhaseAndCycleDiagnosticsAreTracked(): void
+    {
+        $liveness = new AcquisitionLiveness();
+        $liveness->markRunning(4321, 1000000);
+
+        $this->assertSame(AcquisitionLiveness::PHASE_IDLE, $liveness->getPhase());
+        $this->assertSame('idle', $liveness->getPhaseName());
+        $this->assertSame('running', $liveness->getStateName());
+
+        $liveness->recordCycleStarted(1000100);
+        $liveness->recordPhase(AcquisitionLiveness::PHASE_ACQUIRE);
+        $liveness->recordCycleFinished(1000300);
+        $liveness->recordError(1000400);
+
+        $this->assertSame(AcquisitionLiveness::PHASE_ACQUIRE, $liveness->getPhase());
+        $this->assertSame('acquire', $liveness->getPhaseName());
+        $this->assertSame(1000100, $liveness->getLastCycleStartedAt());
+        $this->assertSame(1000300, $liveness->getLastCycleFinishedAt());
+        $this->assertSame(1000400, $liveness->getLastErrorAt());
+        $this->assertTrue($liveness->isAlive(1000400));
+    }
+
+    public function testStoppedStateAndPhaseAreReported(): void
+    {
+        $liveness = new AcquisitionLiveness();
+        $liveness->markRunning(4321, 1000000);
+        $liveness->recordPhase(AcquisitionLiveness::PHASE_WAIT);
+
+        $liveness->markStopped();
+
+        $this->assertSame(AcquisitionLiveness::STATE_STOPPED, $liveness->getState());
+        $this->assertSame('stopped', $liveness->getStateName());
+        $this->assertSame(AcquisitionLiveness::PHASE_STOPPED, $liveness->getPhase());
+        $this->assertSame('stopped', $liveness->getPhaseName());
+    }
+
+    public function testDiagnosticUpdatesAreIgnoredWhenNotRunning(): void
+    {
+        $liveness = new AcquisitionLiveness();
+        $liveness->recordPhase(AcquisitionLiveness::PHASE_ACQUIRE);
+        $liveness->recordCycleStarted(1000);
+        $liveness->recordCycleFinished(1000);
+        $liveness->recordError(1000);
+
+        $this->assertSame(AcquisitionLiveness::PHASE_IDLE, $liveness->getPhase());
+        $this->assertNull($liveness->getLastCycleStartedAt());
+        $this->assertNull($liveness->getLastCycleFinishedAt());
+        $this->assertNull($liveness->getLastErrorAt());
+
+        $liveness->markRunning(4321, 2000);
+        $liveness->markStopped();
+        $liveness->recordCycleStarted(3000);
+        $liveness->recordError(3000);
+
+        $this->assertNull($liveness->getLastCycleStartedAt());
+        $this->assertNull($liveness->getLastErrorAt());
+    }
+
+    public function testResetClearsDiagnosticState(): void
+    {
+        $liveness = new AcquisitionLiveness();
+        $liveness->markRunning(4321, 1000);
+        $liveness->recordCycleStarted(1100);
+        $liveness->recordCycleFinished(1200);
+        $liveness->recordError(1300);
+        $liveness->recordPhase(AcquisitionLiveness::PHASE_EXECUTE);
+
+        $liveness->reset();
+
+        $this->assertSame(AcquisitionLiveness::PHASE_IDLE, $liveness->getPhase());
+        $this->assertNull($liveness->getLastCycleStartedAt());
+        $this->assertNull($liveness->getLastCycleFinishedAt());
+        $this->assertNull($liveness->getLastErrorAt());
+    }
 }

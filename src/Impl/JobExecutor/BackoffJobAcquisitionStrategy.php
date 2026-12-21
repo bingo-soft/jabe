@@ -225,9 +225,9 @@ class BackoffJobAcquisitionStrategy implements JobAcquisitionStrategyInterface
     public function getWaitTime(): int
     {
         if ($this->idleLevel > 0) {
-            return rand(0, $this->calculateIdleTime());
+            return random_int(0, max(0, $this->calculateIdleTime()));
         } elseif ($this->backoffLevel > 0) {
-            return rand(0, $this->calculateBackoffTime());
+            return random_int(0, max(0, $this->calculateBackoffTime()));
         } elseif ($this->executionSaturated) {
             return $this->executionSaturationWaitTime;
         } else {
@@ -258,10 +258,16 @@ class BackoffJobAcquisitionStrategy implements JobAcquisitionStrategyInterface
             $backoffTime = $this->baseBackoffWaitTime * pow($this->backoffIncreaseFactor, $this->backoffLevel - 1);
         }
 
-        if ($this->applyJitter) {
+        if ($this->applyJitter && $backoffTime > 0) {
             // add a bounded random jitter to avoid multiple job acquisitions getting exactly the same
             // polling interval
-            $backoffTime += rand() * ($backoffTime / 2);
+            $jitterBound = intdiv($backoffTime, 2);
+            if ($jitterBound > 0) {
+                $backoffTime += random_int(0, $jitterBound);
+            }
+        }
+        if ($this->maxBackoffWaitTime > 0) {
+            $backoffTime = min($backoffTime, $this->maxBackoffWaitTime);
         }
 
         return $backoffTime;
