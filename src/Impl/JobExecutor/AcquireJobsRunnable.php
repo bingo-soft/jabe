@@ -28,11 +28,12 @@ abstract class AcquireJobsRunnable implements RunnableInterface
         if ($millis <= 0) {
             return;
         }
-        if ($millis >= 1000) {
-            $millis /= 1000;
-            sleep(intval($millis));
-        } else {
-            usleep($millis);
+        $remainingMicros = $millis * 1000;
+        $sliceMicros = 1000000; // 1 second; keeps the wait interruptible
+        while ($remainingMicros > 0 && !$this->isInterrupted) {
+            $sleepMicros = min($remainingMicros, $sliceMicros);
+            usleep($sleepMicros);
+            $remainingMicros -= $sleepMicros;
         }
     }
 

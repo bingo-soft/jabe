@@ -24,48 +24,71 @@ class SequentialJobAcquisitionRunnable extends AcquireJobsRunnable
         $this->acquisitionContext = $this->initializeAcquisitionContext();
     }
 
+    public function stop(): void
+    {
+        $this->isInterrupted = true;
+    }
+
     public function run(ThreadInterface $process = null, ...$args): void
     {
         //LOG.startingToAcquireJobs(jobExecutor.getName());
         $acquisitionStrategy = $this->initializeAcquisitionStrategy();
 
         while (!$this->isInterrupted) {
-            $this->jobExecutor->recordAcquisitionHeartbeat();
-            $this->acquisitionContext->reset();
-            $this->acquisitionContext->setAcquisitionTime(time() * 1000);
-
-            $processEngines = $this->jobExecutor->engineIterator();
-
             try {
-                foreach ($processEngines as $currentProcessEngine) {
-                    if (!$this->jobExecutor->hasRegisteredEngine($currentProcessEngine)) {
-                        // if engine has been unregistered meanwhile
-                        continue;
-                    }
-                    $acquiredJobs = $this->acquireJobs($this->acquisitionContext, $acquisitionStrategy, $currentProcessEngine);
-                    $this->executeJobs($this->acquisitionContext, $currentProcessEngine, $acquiredJobs, ...$args);
-                }
-            } catch (\Throwable $e) {
-                //LOG.exceptionDuringJobAcquisition(e);
-                $this->acquisitionContext->setAcquisitionException($e);
-            } finally {
+                $this->runAcquisitionCycle($acquisitionStrategy, ...$args);
+            } catch (\Throwable $throwable) {
+                $this->acquisitionContext->setAcquisitionException($throwable);
+                $this->jobExecutor->reportAcquisitionFailure($throwable);
+                $this->suspendAcquisition(1000);
             }
-            $this->acquisitionContext->setJobAdded(isset($acquiredJobs) ? $acquiredJobs->size() > 0 : false);
-            $this->configureNextAcquisitionCycle($this->acquisitionContext, $acquisitionStrategy);
-            //The clear had to be done after the configuration, since a hint can be
-            //appear in the suspend and the flag shouldn't be cleaned in this case.
-            //The loop will restart after suspend with the isJobAdded flag and
-            //reconfigure with this flag
-            $this->clearJobAddedNotification();
-            $this->jobExecutor->recordAcquisitionHeartbeat();
-
-            $waitTime = $acquisitionStrategy->getWaitTime();
-            // wait the requested wait time minus the time that acquisition itself took
-            // this makes the intervals of job acquisition more constant and therefore predictable
-            $waitTime = max([0, ($this->acquisitionContext->getAcquisitionTime() + $waitTime) - time() * 1000]);
-            $this->suspendAcquisition($waitTime);
         }
         //LOG.stoppedJobAcquisition(jobExecutor.getName());
+    }
+
+    protected function runAcquisitionCycle(JobAcquisitionStrategyInterface $acquisitionStrategy, ...$args): void
+    {
+        $this->jobExecutor->recordAcquisitionCycleStarted();
+        $this->jobExecutor->recordAcquisitionPhase(AcquisitionLiveness::PHASE_ACQUIRE);
+        $this->jobExecutor->recordAcquisitionHeartbeat();
+        $this->acquisitionContext->reset();
+        $this->acquisitionContext->setAcquisitionTime(time() * 1000);
+
+        $processEngines = $this->jobExecutor->engineIterator();
+        $acquiredJobs = null;
+
+        try {
+            foreach ($processEngines as $currentProcessEngine) {
+                if (!$this->jobExecutor->hasRegisteredEngine($currentProcessEngine)) {
+                    // if engine has been unregistered meanwhile
+                    continue;
+                }
+                $this->jobExecutor->recordAcquisitionPhase(AcquisitionLiveness::PHASE_ACQUIRE);
+                $acquiredJobs = $this->acquireJobs($this->acquisitionContext, $acquisitionStrategy, $currentProcessEngine);
+                $this->jobExecutor->recordAcquisitionPhase(AcquisitionLiveness::PHASE_EXECUTE);
+                $this->executeJobs($this->acquisitionContext, $currentProcessEngine, $acquiredJobs, ...$args);
+            }
+        } catch (\Throwable $e) {
+            //LOG.exceptionDuringJobAcquisition(e);
+            $this->acquisitionContext->setAcquisitionException($e);
+            $this->jobExecutor->reportAcquisitionFailure($e);
+        }
+        $this->acquisitionContext->setJobAdded($acquiredJobs !== null && $acquiredJobs->size() > 0);
+        $this->configureNextAcquisitionCycle($this->acquisitionContext, $acquisitionStrategy);
+        //The clear had to be done after the configuration, since a hint can be
+        //appear in the suspend and the flag shouldn't be cleaned in this case.
+        //The loop will restart after suspend with the isJobAdded flag and
+        //reconfigure with this flag
+        $this->clearJobAddedNotification();
+        $this->jobExecutor->recordAcquisitionPhase(AcquisitionLiveness::PHASE_WAIT);
+        $this->jobExecutor->recordAcquisitionHeartbeat();
+        $this->jobExecutor->recordAcquisitionCycleFinished();
+
+        $waitTime = $acquisitionStrategy->getWaitTime();
+        // wait the requested wait time minus the time that acquisition itself took
+        // this makes the intervals of job acquisition more constant and therefore predictable
+        $waitTime = max([0, ($this->acquisitionContext->getAcquisitionTime() + $waitTime) - time() * 1000]);
+        $this->suspendAcquisition($waitTime);
     }
 
     protected function initializeAcquisitionContext(): JobAcquisitionContext
