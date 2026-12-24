@@ -4,6 +4,7 @@ namespace Jabe\Impl\Interceptor;
 
 use Jabe\Impl\ProcessEngineLogger;
 use Jabe\Impl\Cmd\CommandLogger;
+use Jabe\Impl\Journal\JournalEventEmitter;
 
 class LogInterceptor extends CommandInterceptor
 {
@@ -11,14 +12,18 @@ class LogInterceptor extends CommandInterceptor
 
     public function execute(CommandInterface $command, ...$args)
     {
-        //LOG.debugStartingCommand(command);
+        JournalEventEmitter::debugCommand('start', $command);
+        $outcome = 'complete';
         try {
             if (empty($args) && !empty($this->getState())) {
                 $args = $this->getState();
             }
             return $this->next->execute($command, ...$args);
+        } catch (\Throwable $throwable) {
+            $outcome = 'failed';
+            throw $throwable;
         } finally {
-            //LOG.debugFinishingCommand(command);
+            JournalEventEmitter::debugCommand($outcome, $command);
         }
     }
 }

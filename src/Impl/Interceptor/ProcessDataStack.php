@@ -27,7 +27,8 @@ class ProcessDataStack
     public function getCurrentValue(): ?string
     {
         if (!empty($this->deque)) {
-            return $this->deque[0];
+            $value = $this->deque[0];
+            return $value === self::NULL_VALUE ? null : $value;
         }
         return null;
     }
@@ -74,7 +75,7 @@ class ProcessDataStack
         if (ProcessDataContext::isNotBlank($this->mdcName)) {
             $currentValue = $this->getCurrentValue();
 
-            if ($currentValue === null || $currentValue == self::NULL_VALUE) {
+            if ($currentValue === null) {
                 MdcAccess::remove($this->mdcName);
             } else {
                 MdcAccess::put($this->mdcName, $currentValue);

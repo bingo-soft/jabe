@@ -59,7 +59,7 @@ class ProcessDataContext
         if (self::isNotBlank($this->mdcPropertyTenantId)) {
             $this->mdcDataStacks[$this->mdcPropertyTenantId] = new ProcessDataStack($this->mdcPropertyTenantId);
         }
-        $handleMdc = !empty($this->mdcDataStacks);
+        $this->handleMdc = !empty($this->mdcDataStacks);
 
         if ($initFromCurrentMdc) {
             foreach ($this->mdcDataStacks as $stack) {
@@ -148,6 +148,11 @@ class ProcessDataContext
                 $stack->clearMdcProperty();
             }
         }
+    }
+
+    public function isMdcHandlingEnabled(): bool
+    {
+        return $this->handleMdc;
     }
 
     /** Update the MDC with the current values of this logging context */

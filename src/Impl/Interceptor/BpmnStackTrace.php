@@ -9,6 +9,7 @@ class BpmnStackTrace
     //private final static ContextLogger LOG = ProcessEngineLogger.CONTEXT_LOGGER;
 
     protected $perfromedInvocations = [];
+    protected ?string $lastStackTrace = null;
 
     public function printStackTrace(bool $verbose): void
     {
@@ -26,8 +27,14 @@ class BpmnStackTrace
         }
 
         //LOG.bpmnStackTrace(writer.toString());
+        $this->lastStackTrace = $writer;
 
         $this->perfromedInvocations = [];
+    }
+
+    public function getLastStackTrace(): ?string
+    {
+        return $this->lastStackTrace;
     }
 
     protected function logNonVerbose(string &$writer): void

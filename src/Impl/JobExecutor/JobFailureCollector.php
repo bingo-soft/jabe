@@ -2,6 +2,7 @@
 
 namespace Jabe\Impl\JobExecutor;
 
+use Jabe\Impl\Context\Context;
 use Jabe\Impl\Interceptor\{
     CommandContext,
     CommandContextListenerInterface
@@ -14,6 +15,9 @@ class JobFailureCollector implements CommandContextListenerInterface
     protected $job;
     protected $jobId;
     protected $failedActivityId;
+    protected ?string $failureStackTrace = null;
+    protected ?float $executionStartedAt = null;
+    protected bool $completionEventEmitted = false;
 
     public function __construct(?string $jobId)
     {
@@ -36,6 +40,15 @@ class JobFailureCollector implements CommandContextListenerInterface
     public function onCommandFailed(CommandContext $commandContext, \Throwable $t): void
     {
         $this->setFailure($t);
+        try {
+            $trace = null;
+            $invocation = Context::getCommandInvocationContext();
+            if ($invocation !== null && $invocation->getBpmnStackTrace() !== null) {
+                $trace = $invocation->getBpmnStackTrace()->getLastStackTrace();
+            }
+            $this->failureStackTrace = $trace;
+        } catch (\Throwable $ignored) {
+        }
     }
 
     public function onCommandContextClose(CommandContext $commandContext): void
@@ -51,6 +64,36 @@ class JobFailureCollector implements CommandContextListenerInterface
     public function getJob(): JobEntity
     {
         return $this->job;
+    }
+
+    public function getJobOrNull(): ?JobEntity
+    {
+        return $this->job instanceof JobEntity ? $this->job : null;
+    }
+
+    public function getFailureStackTrace(): ?string
+    {
+        return $this->failureStackTrace;
+    }
+
+    public function getExecutionStartedAt(): ?float
+    {
+        return $this->executionStartedAt;
+    }
+
+    public function markExecutionStartedAt(?float $startedAt = null): void
+    {
+        $this->executionStartedAt = $startedAt ?? microtime(true);
+    }
+
+    public function isCompletionEventEmitted(): bool
+    {
+        return $this->completionEventEmitted;
+    }
+
+    public function markCompletionEventEmitted(): void
+    {
+        $this->completionEventEmitted = true;
     }
 
     public function getJobId(): ?string

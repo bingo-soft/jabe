@@ -47,7 +47,7 @@ class Context
         array_shift(self::$commandContextThreadLocal);
     }
 
-    public static function getCommandInvocationContext(): CommandInvocationContext
+    public static function getCommandInvocationContext(): ?CommandInvocationContext
     {
         $stack = self::$commandInvocationContextThreadLocal;
         if (empty($stack)) {
@@ -70,9 +70,11 @@ class Context
             // do not clear when called from JobExecutor, will be cleared there after logging
             if (self::getJobExecutorContext() === null) {
                 $currentContext->getProcessDataContext()->clearMdc();
+                \Jabe\Commons\Logging\MdcAccess::clear();
             }
         } else {
             // reset the MDC to the logging context of the outer command invocation
+            \Jabe\Commons\Logging\MdcAccess::clear();
             $stack[array_key_first($stack)]->getProcessDataContext()->updateMdcFromCurrentValues();
         }
     }

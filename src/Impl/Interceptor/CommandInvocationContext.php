@@ -151,4 +151,9 @@ class CommandInvocationContext
     {
         return $this->processDataContext;
     }
+
+    public function getBpmnStackTrace(): BpmnStackTrace
+    {
+        return $this->bpmnStackTrace;
+    }
 }

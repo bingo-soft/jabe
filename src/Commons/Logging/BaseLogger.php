@@ -37,7 +37,7 @@ abstract class BaseLogger
     {
         if ($this->delegateLogger->isDebugEnabled()) {
             $msg = $this->formatMessageTemplate($id, $messageTemplate);
-            $this->delegateLogger->debug($msg, $parameters);
+            $this->delegateLogger->debug($msg, $this->contextWithMdc($parameters));
         }
     }
 
@@ -52,7 +52,7 @@ abstract class BaseLogger
     {
         if ($this->delegateLogger->isInfoEnabled()) {
             $msg = $this->formatMessageTemplate($id, $messageTemplate);
-            $this->delegateLogger->info($msg, $parameters);
+            $this->delegateLogger->info($msg, $this->contextWithMdc($parameters));
         }
     }
 
@@ -67,7 +67,7 @@ abstract class BaseLogger
     {
         if ($this->delegateLogger->isWarnEnabled()) {
             $msg = $this->formatMessageTemplate($id, $messageTemplate);
-            $this->delegateLogger->warn($msg, $parameters);
+            $this->delegateLogger->warn($msg, $this->contextWithMdc($parameters));
         }
     }
 
@@ -82,8 +82,28 @@ abstract class BaseLogger
     {
         if ($this->delegateLogger->isErrorEnabled()) {
             $msg = $this->formatMessageTemplate($id, $messageTemplate);
-            $this->delegateLogger->error($msg, $parameters);
+            $this->delegateLogger->error($msg, $this->contextWithMdc($parameters));
         }
+    }
+
+    /**
+     * Adds safe process/activity/job MDC identifiers to structured Monolog context.
+     * Explicit caller context values are preserved; MDC is never allowed to
+     * introduce payloads, variables or secret fields.
+     */
+    protected function contextWithMdc(?array $context): array
+    {
+        $result = is_array($context) ? $context : [];
+        try {
+            $mdc = MdcAccess::all();
+            foreach (['processInstanceId', 'processDefinitionId', 'processDefinitionKey', 'activityId', 'activityName', 'businessKey', 'tenantId', 'engineName', 'jobId'] as $key) {
+                if (!array_key_exists($key, $result) && isset($mdc[$key]) && $mdc[$key] !== null && $mdc[$key] !== '') {
+                    $result[$key] = (string) $mdc[$key];
+                }
+            }
+        } catch (\Throwable $ignored) {
+        }
+        return $result;
     }
 
     public function setLevel(int $logLevel): void

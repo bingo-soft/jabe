@@ -24,6 +24,7 @@ class TimerStartEventSubprocessJobHandler extends TimerEventJobHandler
 
         if ($eventSubprocessActivity !== null) {
             $execution->executeEventHandlerActivity($eventSubprocessActivity);
+            $this->emitTimerFired($commandContext, $configuration, $execution);
         } else {
             throw new ProcessEngineException("Error while triggering event subprocess using timer start event: cannot find activity with id '" . $configuration . "'.");
         }

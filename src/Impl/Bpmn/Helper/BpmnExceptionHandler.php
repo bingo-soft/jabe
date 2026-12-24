@@ -7,6 +7,7 @@ use Jabe\Delegate\BpmnError;
 use Jabe\Impl\ProcessEngineLogger;
 use Jabe\Impl\Bpmn\Behavior\BpmnBehaviorLogger;
 use Jabe\Impl\Context\Context;
+use Jabe\Impl\Journal\JournalEventEmitter;
 use Jabe\Impl\Pvm\Delegate\ActivityExecutionInterface;
 use Jabe\Impl\Tree\{
     ActivityExecutionHierarchyWalker,
@@ -130,6 +131,17 @@ class BpmnExceptionHandler
                     $execution->end(true);
                 }
             } else {
+                try {
+                    $payload = JournalEventEmitter::executionPayload($execution, ['status' => 'failure']);
+                    $invocation = Context::getCommandInvocationContext();
+                    $trace = null;
+                    if ($invocation !== null && $invocation->getBpmnStackTrace() !== null) {
+                        $trace = $invocation->getBpmnStackTrace()->getLastStackTrace();
+                    }
+                    $payload['error'] = JournalEventEmitter::errorPayload($origException, $trace);
+                    JournalEventEmitter::emitWithContext('process.failed', $payload);
+                } catch (\Throwable $ignored) {
+                }
                 // throw original exception
                 throw $origException;
             }

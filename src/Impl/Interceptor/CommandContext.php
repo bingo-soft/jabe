@@ -34,6 +34,7 @@ use Jabe\Impl\Identity\{
     WritableIdentityProviderInterface
 };
 use Jabe\Impl\JobExecutor\FailedJobCommandFactoryInterface;
+use Jabe\Impl\Journal\JournalCommandContextListener;
 use Jabe\Impl\Optimize\OptimizeManager;
 use Jabe\Impl\Persistence\Entity\{
     AttachmentManager,
@@ -103,6 +104,11 @@ class CommandContext
 
     protected $operationId;
 
+    protected ?string $journalCommandId = null;
+    protected ?string $journalCommandName = null;
+    protected ?float $journalCommandStartedAt = null;
+    protected bool $journalCommandCompletionEmitted = false;
+
     public function __construct(ProcessEngineConfigurationImpl $processEngineConfiguration, ?TransactionContextFactory $transactionContextFactory = null)
     {
         if ($transactionContextFactory == null) {
@@ -113,6 +119,12 @@ class CommandContext
         $this->sessionFactories = $processEngineConfiguration->getSessionFactories();
         $this->transactionContext = $transactionContextFactory->openTransactionContext($this);
         $this->restrictUserOperationLogToAuthenticatedUsers = $processEngineConfiguration->isRestrictUserOperationLogToAuthenticatedUsers();
+        try {
+            if ($processEngineConfiguration->getJournalEventSink() !== null) {
+                $this->registerCommandContextListener(new JournalCommandContextListener());
+            }
+        } catch (\Throwable $ignored) {
+        }
     }
 
     public function performOperation(/*CmmnAtomicOperation*/$executionOperation, /*CaseExecutionEntity*/$execution): void
@@ -199,6 +211,10 @@ class CommandContext
             $commandInvocationContext->trySetThrowable($exception);
         }
 
+        if ($commandInvocationContext->getThrowable() === null) {
+            $this->fireCommandSucceeded();
+        }
+
         // rethrow the original exception if there was one
         $commandInvocationContext->rethrow();
     }
@@ -225,6 +241,18 @@ class CommandContext
     {
         foreach ($this->commandContextListeners as $listener) {
             $listener->onCommandContextClose($this);
+        }
+    }
+
+    protected function fireCommandSucceeded(): void
+    {
+        foreach ($this->commandContextListeners as $listener) {
+            if ($listener instanceof CommandContextSuccessListenerInterface) {
+                try {
+                    $listener->onCommandContextSucceeded($this);
+                } catch (\Throwable $ignored) {
+                }
+            }
         }
     }
 
@@ -567,6 +595,51 @@ class CommandContext
     public function getTransactionContext(): TransactionContextInterface
     {
         return $this->transactionContext;
+    }
+
+    public function getJournalCommandId(): ?string
+    {
+        return $this->journalCommandId;
+    }
+
+    public function setJournalCommandId(?string $journalCommandId): void
+    {
+        $this->journalCommandId = $journalCommandId;
+    }
+
+    public function getJournalCommandName(): ?string
+    {
+        return $this->journalCommandName;
+    }
+
+    public function setJournalCommandName(?string $journalCommandName): void
+    {
+        $this->journalCommandName = $journalCommandName;
+    }
+
+    public function getJournalCommandStartedAt(): ?float
+    {
+        return $this->journalCommandStartedAt;
+    }
+
+    public function setJournalCommandStartedAt(?float $journalCommandStartedAt): void
+    {
+        $this->journalCommandStartedAt = $journalCommandStartedAt;
+    }
+
+    public function isJournalCommandCompletionEmitted(): bool
+    {
+        return $this->journalCommandCompletionEmitted;
+    }
+
+    public function markJournalCommandCompletionEmitted(): void
+    {
+        $this->journalCommandCompletionEmitted = true;
+    }
+
+    public function resetJournalCommandCompletion(): void
+    {
+        $this->journalCommandCompletionEmitted = false;
     }
 
     public function getSessions(): array

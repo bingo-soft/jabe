@@ -3,6 +3,7 @@
 namespace Jabe\Impl\Cmd;
 
 use Jabe\History\UserOperationLogEntryInterface;
+use Jabe\Commons\Logging\MdcAccess;
 use Jabe\Impl\ProcessEngineLogger;
 use Jabe\Impl\Context\Context;
 use Jabe\Impl\Interceptor\{
@@ -10,6 +11,7 @@ use Jabe\Impl\Interceptor\{
     CommandContext,
     ProcessDataContext
 };
+use Jabe\Impl\Journal\JournalEventEmitter;
 use Jabe\Impl\JobExecutor\{
     JobExecutorContext,
     JobExecutorLogger,
@@ -99,6 +101,29 @@ class ExecuteJobsCmd implements CommandInterface
         }
 
         try {
+            if ($this->jobFailureCollector->getExecutionStartedAt() === null) {
+                $this->jobFailureCollector->markExecutionStartedAt(microtime(true));
+                JournalEventEmitter::emit(
+                    $commandContext->getProcessEngineConfiguration(),
+                    'job.execution.started',
+                    JournalEventEmitter::jobPayload($job, ['status' => 'running'])
+                );
+            }
+        } catch (\Throwable $ignored) {
+        }
+        $previousMdc = [];
+        try {
+            foreach (['jobId', 'processInstanceId', 'processDefinitionId', 'processDefinitionKey', 'activityId'] as $mdcKey) {
+                $previousMdc[$mdcKey] = MdcAccess::get($mdcKey);
+            }
+            MdcAccess::put('jobId', $job->getId());
+            MdcAccess::put('processInstanceId', $job->getProcessInstanceId());
+            MdcAccess::put('processDefinitionId', $job->getProcessDefinitionId());
+            MdcAccess::put('processDefinitionKey', $job->getProcessDefinitionKey());
+            MdcAccess::put('activityId', $job->getActivityId());
+        } catch (\Throwable $ignored) {
+        }
+        try {
             // register as command context close lister to intercept exceptions on flush
             $commandContext->registerCommandContextListener($this->jobFailureCollector);
             $commandContext->setCurrentJob($job);
@@ -111,6 +136,16 @@ class ExecuteJobsCmd implements CommandInterface
             $this->jobFailureCollector->setFailedActivityId($failedActivityId);
             throw $t;
         } finally {
+            try {
+                foreach ($previousMdc as $mdcKey => $previousValue) {
+                    if ($previousValue === null) {
+                        MdcAccess::remove($mdcKey);
+                    } else {
+                        MdcAccess::put($mdcKey, $previousValue);
+                    }
+                }
+            } catch (\Throwable $ignored) {
+            }
             if ($jobExecutorContext !== null) {
                 $jobExecutorContext->setCurrentJob(null);
                 $identityService->clearAuthentication();
