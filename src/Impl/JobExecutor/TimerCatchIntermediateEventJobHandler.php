@@ -32,6 +32,7 @@ class TimerCatchIntermediateEventJobHandler extends TimerEventJobHandler
                 // Event based gateway
                 $execution->executeEventHandlerActivity($intermediateEventActivity);
             }
+            $this->emitTimerFired($commandContext, $configuration, $execution);
         } catch (\Throwable $e) {
             throw new ProcessEngineException("exception during timer execution 2: " . $e->getMessage(), $e);
         }

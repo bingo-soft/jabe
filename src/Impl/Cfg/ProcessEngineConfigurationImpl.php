@@ -202,6 +202,8 @@ use Jabe\Impl\Interceptor\{
     ExceptionCodeInterceptor,
     SessionFactoryInterface
 };
+use Jabe\Impl\Bpmn\Parser\JournalBpmnParseListener;
+use Jabe\Impl\Journal\JournalEventSinkInterface;
 use Jabe\Impl\JobExecutor\{
     AsyncContinuationJobHandler,
     DefaultFailedJobCommandFactory,
@@ -673,6 +675,9 @@ abstract class ProcessEngineConfigurationImpl extends ProcessEngineConfiguration
     protected $customEventHandlers = [];
 
     protected $failedJobCommandFactory;
+
+    /** Optional additive execution journal sink; null keeps Jabe behavior unchanged. */
+    protected $journalEventSink = null;
 
     protected $databaseTablePrefix = "";
 
@@ -2249,6 +2254,9 @@ abstract class ProcessEngineConfigurationImpl extends ProcessEngineConfiguration
         }
         if ($this->isMetricsEnabled) {
             $defaultListeners[] = new MetricsBpmnParseListener();
+        }
+        if ($this->journalEventSink !== null) {
+            $defaultListeners[] = new JournalBpmnParseListener($this);
         }
         return $defaultListeners;
     }
@@ -5594,6 +5602,17 @@ abstract class ProcessEngineConfigurationImpl extends ProcessEngineConfiguration
     public function setQueryMaxResultsLimit(int $queryMaxResultsLimit): ProcessEngineConfigurationImpl
     {
         $this->queryMaxResultsLimit = $queryMaxResultsLimit;
+        return $this;
+    }
+
+    public function getJournalEventSink(): ?JournalEventSinkInterface
+    {
+        return $this->journalEventSink;
+    }
+
+    public function setJournalEventSink(?JournalEventSinkInterface $sink): ProcessEngineConfigurationImpl
+    {
+        $this->journalEventSink = $sink;
         return $this;
     }
 

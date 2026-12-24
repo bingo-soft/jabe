@@ -10,6 +10,8 @@ use Jabe\Impl\Interceptor\{
     CommandContext,
     CommandExecutorInterface
 };
+use Jabe\Impl\Journal\JournalEventEmitter;
+use Jabe\Impl\Journal\JournalEventSanitizer;
 use Jabe\Impl\Persistence\Entity\JobEntity;
 use Jabe\Management\Metrics;
 
@@ -37,8 +39,53 @@ class FailedJobListener implements CommandInterface
         $jobId = $this->jobFailureCollector->getJobId();
         $cmd = $failedJobCommandFactory->getCommand($jobId, $this->jobFailureCollector->getFailure());
         $this->commandExecutor->execute(new FailedJobListenerCmd($jobId, $cmd, $this));
+        $this->emitJournalFailure($commandContext);
 
         return null;
+    }
+
+    protected function emitJournalFailure(CommandContext $commandContext): void
+    {
+        try {
+            if ($this->jobFailureCollector->isCompletionEventEmitted()) {
+                return;
+            }
+            $configuration = $commandContext->getProcessEngineConfiguration();
+            if (!JournalEventEmitter::isEnabled($configuration)) {
+                return;
+            }
+            $job = $this->jobFailureCollector->getJobOrNull();
+            $failure = $this->jobFailureCollector->getFailure();
+            $error = $failure !== null
+                ? JournalEventEmitter::errorPayload($failure, $this->jobFailureCollector->getFailureStackTrace())
+                : null;
+            $base = [
+                'duration_ms' => JournalEventSanitizer::durationMs($this->jobFailureCollector->getExecutionStartedAt()),
+                'timestamp' => JournalEventSanitizer::nowUtc(),
+            ];
+            $payload = JournalEventEmitter::jobPayload($job, array_merge($base, [
+                'status' => 'failure',
+                'error' => $error,
+            ]));
+            if (!isset($payload['job_id'])) {
+                $payload['job_id'] = $this->jobFailureCollector->getJobId();
+            }
+            JournalEventEmitter::emit($configuration, 'job.execution.failed', $payload);
+            if ($job !== null) {
+                if ($job->getRetries() > 0) {
+                    $retryPayload = JournalEventEmitter::jobPayload($job, array_merge($base, ['status' => 'warning']));
+                    JournalEventEmitter::emit($configuration, 'job.retry', $retryPayload);
+                } else {
+                    $incidentPayload = JournalEventEmitter::jobPayload($job, array_merge($base, [
+                        'status' => 'failure',
+                        'error' => $error,
+                    ]));
+                    JournalEventEmitter::emit($configuration, 'job.incident', $incidentPayload);
+                }
+            }
+            $this->jobFailureCollector->markCompletionEventEmitted();
+        } catch (\Throwable $ignored) {
+        }
     }
 
     private function initTotalRetries(CommandContext $commandContext): void

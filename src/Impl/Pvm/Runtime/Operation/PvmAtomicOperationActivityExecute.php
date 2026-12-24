@@ -13,6 +13,7 @@ use Jabe\Impl\Pvm\Runtime\{
 use Jabe\Impl\Util\ActivityBehaviorUtil;
 use Jabe\Impl\Core\Delegate\CoreActivityBehaviorInterface;
 use Jabe\Impl\Core\Instance\CoreExecution;
+use Jabe\Impl\Journal\JournalEventEmitter;
 
 class PvmAtomicOperationActivityExecute implements PvmAtomicOperationInterface
 {
@@ -55,6 +56,12 @@ class PvmAtomicOperationActivityExecute implements PvmAtomicOperationInterface
                 try {
                     $activityBehavior->execute($execution);
                 } catch (\Throwable $e) {
+                    try {
+                        $payload = JournalEventEmitter::executionPayload($execution, ['status' => 'failure']);
+                        $payload['error'] = JournalEventEmitter::errorPayload($e);
+                        JournalEventEmitter::emitWithContext('activity.failed', $payload);
+                    } catch (\Throwable $ignored) {
+                    }
                     throw new PvmException("couldn't execute activity <" . $activity->getProperty("type") . " id=\"" . $activity->getId() . "\" ...>: " . $e->getMessage(), $e);
                 }
                 return null;

@@ -8,6 +8,7 @@ use Jabe\Impl\Context\{
     Context,
     ProcessEngineContextImpl
 };
+use Jabe\Impl\Journal\JournalCommandContextListener;
 
 class CommandContextInterceptor extends CommandInterceptor
 {
@@ -55,12 +56,28 @@ class CommandContextInterceptor extends CommandInterceptor
 
             Context::setCommandContext($context);
             Context::setProcessEngineConfiguration($this->processEngineConfiguration);
+            $journalFrame = JournalCommandContextListener::emitStarted(
+                $context,
+                $this->processEngineConfiguration,
+                $command,
+                $openNew
+            );
 
             // delegate to next interceptor in chain
             if (empty($args) && !empty($this->getState())) {
                 $args = $this->getState();
             }
-            return $this->next->execute($command, ...$args);
+            if ($openNew) {
+                return $this->next->execute($command, ...$args);
+            }
+            try {
+                $result = $this->next->execute($command, ...$args);
+                JournalCommandContextListener::emitFrameCompleted($context, $journalFrame);
+                return $result;
+            } catch (\Throwable $nestedThrowable) {
+                JournalCommandContextListener::emitFrameFailed($context, $journalFrame, $nestedThrowable);
+                throw $nestedThrowable;
+            }
         } catch (\Throwable $t) {
             $commandInvocationContext->trySetThrowable($t);
         } finally {

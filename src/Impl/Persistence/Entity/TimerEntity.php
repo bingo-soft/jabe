@@ -15,6 +15,8 @@ use Jabe\Impl\Interceptor\{
     CommandContext,
     CommandExecutorInterface
 };
+use Jabe\Impl\Journal\JournalEventEmitter;
+use Jabe\Impl\Journal\JournalEventSanitizer;
 use Jabe\Impl\JobExecutor\{
     RepeatingFailedJobListener,
     TimerDeclarationImpl,
@@ -97,6 +99,21 @@ class TimerEntity extends JobEntity
         Context::getCommandContext()
             ->getJobManager()
             ->schedule($newTimer, ...$args);
+        try {
+            $configuration = Context::getProcessEngineConfiguration();
+            $payload = JournalEventEmitter::jobPayload($this, ['status' => 'warning', 'timestamp' => JournalEventSanitizer::nowUtc()]);
+            $details = isset($payload['details']) && is_array($payload['details']) ? $payload['details'] : [];
+            if ($dueDate !== null) {
+                $details['new_due_date'] = $dueDate;
+            }
+            $repeat = $this->getRepeat();
+            if ($repeat !== null) {
+                $details['repeat'] = $repeat;
+            }
+            $payload['details'] = $details;
+            JournalEventEmitter::emit($configuration, 'timer.rescheduled', $payload);
+        } catch (\Throwable $ignored) {
+        }
     }
 
     public function calculateRepeat(...$args): ?string

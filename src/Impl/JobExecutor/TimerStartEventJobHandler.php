@@ -30,6 +30,7 @@ class TimerStartEventJobHandler extends TimerEventJobHandler
 
         try {
             $this->startProcessInstance($commandContext, $tenantId, $processDefinition, ...$args);
+            $this->emitTimerFired($commandContext, $configuration, $execution);
         } catch (\Throwable $e) {
             throw $e;
         }

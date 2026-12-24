@@ -28,6 +28,7 @@ class FailedJobListenerCmd implements CommandInterface
             ->findJobById($this->jobId);
 
         if ($job !== null) {
+            $this->listener->getJobFailureCollector()->setJob($job);
             $job->setFailedActivityId($this->listener->getJobFailureCollector()->getFailedActivityId());
             $this->listener->fireHistoricJobFailedEvt($job);
             $this->cmd->execute($commandContext);

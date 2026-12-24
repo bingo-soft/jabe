@@ -25,4 +25,14 @@ class MdcAccess
     {
         self::$MDC[$key] = $value;
     }
+
+    public static function clear(): void
+    {
+        self::$MDC = [];
+    }
+
+    public static function all(): array
+    {
+        return self::$MDC;
+    }
 }

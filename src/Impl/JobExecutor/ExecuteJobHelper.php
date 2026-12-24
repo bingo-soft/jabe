@@ -6,11 +6,14 @@ use Jabe\OptimisticLockingException;
 use Jabe\Impl\ProcessEngineLogger;
 use Jabe\Impl\Cfg\ProcessEngineConfigurationImpl;
 use Jabe\Impl\Cmd\ExecuteJobsCmd;
+use Jabe\Impl\Context\Context;
 use Jabe\Impl\Interceptor\{
     CommandInterface,
     CommandExecutorInterface,
     ProcessDataContext
 };
+use Jabe\Impl\Journal\JournalEventEmitter;
+use Jabe\Impl\Journal\JournalEventSanitizer;
 
 class ExecuteJobHelper
 {
@@ -95,6 +98,10 @@ class ExecuteJobHelper
         if ($cmd === null) {
             $cmd = new ExecuteJobsCmd($nextJobId, $jobFailureCollector);
         }
+        $effectiveConfiguration = self::resolveConfiguration($configuration);
+        if ($jobFailureCollector->getExecutionStartedAt() === null) {
+            self::emitJobStarted($effectiveConfiguration, $nextJobId, $jobFailureCollector);
+        }
 
         $jobExecutionFailure = null;
         try {
@@ -110,13 +117,19 @@ class ExecuteJobHelper
                 $processDataContext->clearMdc();
             }
             // invoke job listener
-            self::invokeJobListener($commandExecutor, $jobFailureCollector);
+            $listenerCompleted = false;
+            try {
+                self::invokeJobListener($commandExecutor, $jobFailureCollector);
+                $listenerCompleted = true;
+            } finally {
+                self::emitJobTerminalEvents($effectiveConfiguration, $jobFailureCollector, $jobExecutionFailure);
+            }
             /*
             * reset MDC properties after successful listener invocation,
             * in case of an exception in the listener the logging context
             * of the listener is preserved and used from here on
             */
-            if ($processDataContext !== null) {
+            if ($listenerCompleted && $processDataContext !== null) {
                 $processDataContext->updateMdcFromCurrentValues();
             }
         }
@@ -139,6 +152,9 @@ class ExecuteJobHelper
                 }
             } else {
                 $successListener = self::createSuccessfulJobListener($commandExecutor);
+                if (method_exists($successListener, 'setJobFailureCollector')) {
+                    $successListener->setJobFailureCollector($jobFailureCollector);
+                }
                 $commandExecutor->execute($successListener);
             }
         }
@@ -176,5 +192,85 @@ class ExecuteJobHelper
     protected static function createSuccessfulJobListener(CommandExecutorInterface $commandExecutor): SuccessfulJobListener
     {
         return new SuccessfulJobListener();
+    }
+
+    private static function resolveConfiguration(?ProcessEngineConfigurationImpl $configuration): ?ProcessEngineConfigurationImpl
+    {
+        if ($configuration !== null) {
+            return $configuration;
+        }
+        try {
+            return Context::getProcessEngineConfiguration();
+        } catch (\Throwable $ignored) {
+            return null;
+        }
+    }
+
+    private static function emitJobStarted(?ProcessEngineConfigurationImpl $configuration, ?string $jobId, JobFailureCollector $collector): void
+    {
+        try {
+            $collector->markExecutionStartedAt(microtime(true));
+            if (!JournalEventEmitter::isEnabled($configuration)) {
+                return;
+            }
+            $job = $collector->getJobOrNull();
+            $payload = JournalEventEmitter::jobPayload($job);
+            if (!isset($payload['job_id']) && $jobId !== null) {
+                $payload['job_id'] = $jobId;
+            }
+            $payload['status'] = 'running';
+            $payload['timestamp'] = JournalEventSanitizer::nowUtc();
+            JournalEventEmitter::emit($configuration, 'job.execution.started', $payload);
+        } catch (\Throwable $ignored) {
+        }
+    }
+
+    private static function emitJobTerminalEvents(?ProcessEngineConfigurationImpl $configuration, JobFailureCollector $collector, ?\Throwable $failure): void
+    {
+        try {
+            if ($collector->isCompletionEventEmitted() || !JournalEventEmitter::isEnabled($configuration)) {
+                return;
+            }
+            $job = $collector->getJobOrNull();
+            $duration = JournalEventSanitizer::durationMs($collector->getExecutionStartedAt());
+            if ($failure === null) {
+                $payload = JournalEventEmitter::jobPayload($job, [
+                    'status' => 'success',
+                    'duration_ms' => $duration,
+                    'timestamp' => JournalEventSanitizer::nowUtc(),
+                ]);
+                JournalEventEmitter::emit($configuration, 'job.execution.completed', $payload);
+                $collector->markCompletionEventEmitted();
+                return;
+            }
+
+            $error = JournalEventEmitter::errorPayload($failure, $collector->getFailureStackTrace());
+            $payload = JournalEventEmitter::jobPayload($job, [
+                'status' => 'failure',
+                'duration_ms' => $duration,
+                'timestamp' => JournalEventSanitizer::nowUtc(),
+                'error' => $error,
+            ]);
+            JournalEventEmitter::emit($configuration, 'job.execution.failed', $payload);
+
+            if ($job !== null) {
+                if ($job->getRetries() > 0) {
+                    $retryPayload = JournalEventEmitter::jobPayload($job, [
+                        'status' => 'warning',
+                        'timestamp' => JournalEventSanitizer::nowUtc(),
+                    ]);
+                    JournalEventEmitter::emit($configuration, 'job.retry', $retryPayload);
+                } else {
+                    $incidentPayload = JournalEventEmitter::jobPayload($job, [
+                        'status' => 'failure',
+                        'timestamp' => JournalEventSanitizer::nowUtc(),
+                        'error' => $error,
+                    ]);
+                    JournalEventEmitter::emit($configuration, 'job.incident', $incidentPayload);
+                }
+            }
+            $collector->markCompletionEventEmitted();
+        } catch (\Throwable $ignored) {
+        }
     }
 }

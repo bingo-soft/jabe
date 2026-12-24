@@ -3,6 +3,7 @@
 namespace Jabe\Impl\JobExecutor;
 
 use Jabe\ProcessEngineConfiguration;
+use Jabe\Commons\Logging\MdcAccess;
 use Jabe\Impl\{
     ProcessEngineImpl,
     ProcessEngineLogger
@@ -74,6 +75,7 @@ class ExecuteJobsRunnable implements RunnableInterface
         $engineConfiguration = $this->processEngine->getProcessEngineConfiguration();
         $commandExecutor = $engineConfiguration->getCommandExecutorTxRequired();
         //$currentProcessorJobQueue = array_merge($currentProcessorJobQueue, $this->jobIds);
+        MdcAccess::clear();
         Context::setJobExecutorContext($jobExecutorContext);
         try {
             while (!empty($this->jobIds)) {
@@ -89,6 +91,7 @@ class ExecuteJobsRunnable implements RunnableInterface
                         * in case of exceptions in command execution
                         */
                         (new ProcessDataContext($engineConfiguration))->clearMdc();
+                        MdcAccess::clear();
                     }
                 } else {
                     try {
@@ -106,6 +109,7 @@ class ExecuteJobsRunnable implements RunnableInterface
             $args[1]->set(1);
         } finally {
             Context::removeJobExecutorContext();
+            MdcAccess::clear();
         }
     }
 

@@ -26,6 +26,7 @@ class TimerExecuteNestedActivityJobHandler extends TimerEventJobHandler
 
         try {
             $execution->executeEventHandlerActivity($activity);
+            $this->emitTimerFired($commandContext, $configuration, $execution);
         } catch (\Throwable $e) {
             throw new ProcessEngineException("exception during timer execution 1: " . $e->getMessage(), $e);
         }

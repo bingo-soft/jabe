@@ -3,6 +3,9 @@
 namespace Jabe\Impl\JobExecutor;
 
 use Jabe\ProcessEngineException;
+use Jabe\Impl\Interceptor\CommandContext;
+use Jabe\Impl\Journal\JournalEventEmitter;
+use Jabe\Impl\Journal\JournalEventSanitizer;
 use Jabe\Impl\Persistence\Entity\JobEntity;
 
 abstract class TimerEventJobHandler implements JobHandlerInterface
@@ -43,5 +46,36 @@ abstract class TimerEventJobHandler implements JobHandlerInterface
     public function onDelete(JobHandlerConfigurationInterface $configuration, JobEntity $jobEntity): void
     {
         // do nothing
+    }
+
+    protected function emitTimerFired(CommandContext $commandContext, JobHandlerConfigurationInterface $configuration, $execution = null): void
+    {
+        try {
+            $payload = [];
+            if (is_object($execution)) {
+                $payload = JournalEventEmitter::executionPayload($execution);
+            }
+            $payload = array_merge($payload, JournalEventEmitter::jobPayload($commandContext->getCurrentJob()));
+            $details = isset($payload['details']) && is_array($payload['details']) ? $payload['details'] : [];
+            if (is_callable([$configuration, 'getTimerElementKey'])) {
+                $key = $configuration->getTimerElementKey();
+                if ($key !== null) {
+                    $details['timer_element_key'] = (string) $key;
+                }
+            }
+            if (is_callable([$configuration, 'getTimerElementSecondaryKey'])) {
+                $secondaryKey = $configuration->getTimerElementSecondaryKey();
+                if ($secondaryKey !== null) {
+                    $details['timer_element_secondary_key'] = (string) $secondaryKey;
+                }
+            }
+            if ($details !== []) {
+                $payload['details'] = $details;
+            }
+            $payload['status'] = 'success';
+            $payload['timestamp'] = JournalEventSanitizer::nowUtc();
+            JournalEventEmitter::emit($commandContext->getProcessEngineConfiguration(), 'timer.fired', $payload);
+        } catch (\Throwable $ignored) {
+        }
     }
 }
